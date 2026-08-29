@@ -1,0 +1,203 @@
+syntax = "v1"
+
+info (
+	title:   "liargame"
+	desc:    "骗子酒馆（Liar's Bar）多人卡牌联机游戏服务 API 描述文件"
+	author:  "liargame"
+	email:   "liargame@example.com"
+	version: "1.0.0"
+)
+
+// Player 玩家模型
+type Player {
+	// 玩家唯一id
+	Uid string `json:"uid"`
+	// 玩家昵称
+	Nickname string `json:"nickname"`
+	// 角色，枚举：player(普通玩家)/administrator(管理员)
+	Role string `json:"role"`
+	// 手牌，数字代表卡牌
+	HandCards []int `json:"handCards"`
+	// 是否存活（未被淘汰）
+	IsAlive bool `json:"isAlive"`
+	// 是否准备
+	IsReady bool `json:"isReady"`
+	// 座位序号（用于回合顺序）
+	Seat int `json:"seat"`
+}
+
+// Room 房间模型
+type Room {
+	// 房间id
+	RoomId string `json:"roomId"`
+	// 房主uid
+	OwnerUid string `json:"ownerUid"`
+	// 房间内玩家列表
+	Players []Player `json:"players"`
+	// 当前回合出牌玩家uid
+	TurnUid string `json:"turnUid"`
+	// 本回合桌面打出的真实卡牌
+	DeskCards []int `json:"deskCards"`
+	// 本轮玩家宣称的卡牌数值
+	ClaimValue int `json:"claimValue"`
+	// 房间状态，枚举：waiting(等待准备)/playing(对局中)/over(游戏结束)
+	Status string `json:"status"`
+	// 胜利者uid，对局结束时赋值
+	WinnerUid string `json:"winnerUid"`
+}
+
+// RegisterReq 注册请求
+type RegisterReq {
+	// 登录账号
+	Account string `json:"account"`
+	// 登录密码
+	Password string `json:"password"`
+	// 玩家昵称
+	Nickname string `json:"nickname"`
+}
+
+// RegisterResp 注册响应
+type RegisterResp {
+	// 玩家唯一id
+	Uid string `json:"uid"`
+	// 玩家昵称
+	Nickname string `json:"nickname"`
+	// 角色，枚举：player(普通玩家)/administrator(管理员)，注册默认为 player
+	Role string `json:"role"`
+	// JWT访问令牌，后续所有请求（含WS握手）需在 Authorization: Bearer <token> 中携带
+	Token string `json:"token"`
+}
+
+// LoginReq 登录请求
+type LoginReq {
+	// 登录账号
+	Account string `json:"account"`
+	// 登录密码
+	Password string `json:"password"`
+}
+
+// LoginResp 登录响应
+type LoginResp {
+	// 玩家唯一id
+	Uid string `json:"uid"`
+	// 玩家昵称
+	Nickname string `json:"nickname"`
+	// 角色，枚举：player(普通玩家)/administrator(管理员)
+	Role string `json:"role"`
+	// JWT访问令牌，后续所有请求（含WS握手）需在 Authorization: Bearer <token> 中携带
+	Token string `json:"token"`
+}
+
+// CreateRoomReq 创建房间请求
+type CreateRoomReq {
+	// 玩家昵称（玩家uid从JWT令牌中解析）
+	Nickname string `json:"nickname"`
+}
+
+// CreateRoomResp 创建房间响应
+type CreateRoomResp {
+	// 房间id
+	RoomId string `json:"roomId"`
+	// 房间信息
+	Room Room `json:"room"`
+}
+
+// JoinRoomReq 加入房间请求
+type JoinRoomReq {
+	// 房间id
+	RoomId string `json:"roomId"`
+	// 玩家昵称（玩家uid从JWT令牌中解析）
+	Nickname string `json:"nickname"`
+}
+
+// JoinRoomResp 加入房间响应
+type JoinRoomResp {
+	// 房间完整信息
+	Room Room `json:"room"`
+}
+
+// ReadyReq 玩家准备请求
+type ReadyReq {
+	// 房间id
+	RoomId string `json:"roomId"`
+}
+
+// ReadyResp 玩家准备响应
+type ReadyResp {
+	// 房间完整信息
+	Room Room `json:"room"`
+}
+
+// ExitRoomReq 退出房间请求
+type ExitRoomReq {
+	// 房间id
+	RoomId string `json:"roomId"`
+}
+
+// ExitRoomResp 退出房间响应
+type ExitRoomResp {
+	// 房间完整信息
+	Room Room `json:"room"`
+}
+
+// GameOperateReq WS上行统一结构（客户端通过 WebSocket 发送给服务端，玩家uid从JWT令牌中解析）
+type GameOperateReq {
+	// 动作枚举：ready(准备)/play(出牌)/doubt(质疑)/next(下一轮)/reset(重置)
+	Action string `json:"action"`
+	// 房间id
+	RoomId string `json:"roomId"`
+	// 实际打出的卡牌，仅 play 动作有效
+	RealCards []int `json:"realCards,omitempty"`
+	// 对外宣称的卡牌数值，仅 play 动作有效
+	Claim int `json:"claim,omitempty"`
+}
+
+// GameBroadcastResp WS下行统一推送结构（服务端向全房间广播最新房间状态与提示文本）
+type GameBroadcastResp {
+	// 最新房间完整状态
+	Room Room `json:"room"`
+	// 提示文本
+	Msg string `json:"msg"`
+}
+
+// 免鉴权服务：登录获取JWT令牌
+@server (
+	prefix: /api/v1
+)
+service liargame {
+	@doc "注册，默认角色为 player(普通玩家)"
+	@handler RegisterHandler
+	post /register (RegisterReq) returns (RegisterResp)
+
+	@doc "登录，获取JWT访问令牌"
+	@handler LoginHandler
+	post /login (LoginReq) returns (LoginResp)
+
+	@doc "WebSocket长连接入口（GET升级协议），url拼接参数：roomId、token；token在handler内校验（浏览器WS无法自定义header）；上行GameOperateReq，下行GameBroadcastResp"
+	@handler WsConnectHandler
+	get /ws
+}
+
+// 业务服务：全部需要JWT鉴权（含WS握手）
+@server (
+	prefix: /api/v1
+	jwt:    Auth
+)
+service liargame {
+	@doc "创建房间"
+	@handler CreateRoomHandler
+	post /room/create (CreateRoomReq) returns (CreateRoomResp)
+
+	@doc "加入房间"
+	@handler JoinRoomHandler
+	post /room/join (JoinRoomReq) returns (JoinRoomResp)
+
+	@doc "玩家准备"
+	@handler ReadyHandler
+	post /room/ready (ReadyReq) returns (ReadyResp)
+
+	@doc "退出房间"
+	@handler ExitRoomHandler
+	post /room/exit (ExitRoomReq) returns (ExitRoomResp)
+}
+
